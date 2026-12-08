@@ -1,65 +1,61 @@
-# Hospital Report Organizer
+# Hospital Report Organizer (Go)
 
-A beginner-friendly Python command-line prototype that reads test records from CSV or JSON, checks their fields, groups valid results, calculates basic statistics, and lists records for manual review. It organizes records only and does not make diagnoses.
+A small Go web app for organizing hospital test records. It checks records, groups them by patient and test, calculates basic statistics, and flags records that need manual review. It does not make diagnoses.
 
-## Requirements
+## What it can do
 
-- Python 3.8 or newer
-- No extra packages are needed
+- Upload a `.csv` or `.json` file in a browser.
+- Check patient code, test name, date, and result value.
+- Separate records with missing fields, bad dates, or non-numeric results.
+- Detect duplicates by patient code + test name + date. Keep the first copy in summaries and flag later copies for review.
+- Group results and show count, minimum, maximum, and average.
+- Flag results outside the supplied test ranges. A value equal to either boundary is inside the range.
 
-## Run it
+## Run on your computer
 
-Open a terminal in this folder and run:
+1. Install Go 1.21 or newer from [go.dev/dl](https://go.dev/dl/).
+2. Open a terminal in this folder.
+3. Start the app:
 
-```bash
-python organizer.py sample_records.csv
+   ```bash
+   go run .
+   ```
+
+4. Open [http://localhost:8080](http://localhost:8080) in your browser.
+5. Choose a sample or your own CSV/JSON file, edit the range JSON if needed, then click **Analyze records**.
+6. Stop the app with `Ctrl+C` in the terminal.
+
+The server listens only on your own computer (`127.0.0.1`), so other computers cannot access it over the network. Uploaded files are processed in memory and are not saved by the app.
+
+## Input examples
+
+The CSV column names must be `patient_code`, `test_name`, `date`, and `result_value`. The date format is `YYYY-MM-DD`. See `sample_records.csv` and `sample_records.json`.
+
+Range JSON uses the test name as the key:
+
+```json
+{
+  "Glucose": {"min": 70, "max": 130},
+  "Cholesterol": {"min": 100, "max": 200}
+}
 ```
 
-Or use the JSON sample:
+Tests without a supplied range are still grouped and summarized, but no range review is done for them. Review ranges are user supplied; the app does not interpret results as a diagnosis.
 
-```bash
-python organizer.py sample_records.json
-```
+## How three people can divide the work
 
-The program writes the summary to `report.json`. You can provide different range and output files:
+1. **Input and validation:** `parseRecords` and `validate` in `main.go`.
+2. **Grouping and duplicates:** `organize` in `main.go`.
+3. **Web page and documentation:** the HTML template near the top of `main.go`, plus this README and sample files.
 
-```bash
-python organizer.py records.csv --ranges ranges.json --output my_report.json
-```
+Because this beginner version keeps the app in one Go file, coordinate edits to `main.go` or split the sections into separate files if you are working in parallel.
 
-## Input format
+## GitHub
 
-Each record must have `patient_code`, `test_name`, `date` in `YYYY-MM-DD` format, and `result_value` as a number. The CSV sample shows the required column names. JSON input must be a list of objects with those same names.
-
-## Ranges and review rules
-
-Edit `ranges.json` to supply a minimum and maximum for each test. A result equal to either boundary is considered within range. A value below the minimum or above the maximum is listed for manual review. Tests without a supplied range are grouped and summarized, but are not range-checked.
-
-## Invalid records and duplicates
-
-Missing fields, malformed dates, and non-numeric or non-finite results are listed in `invalid_records` with a reason. A duplicate is a repeated patient code, test name, and date. The first copy is kept in the summary; later copies are listed in both `duplicates` and `manual_review`.
-
-## Suggested three-person split
-
-1. **Input and validation:** maintain `read_records` and `validate_records` in `organizer.py`.
-2. **Grouping and duplicates:** maintain the grouping and duplicate section in `organize`.
-3. **Statistics, ranges, and documentation:** maintain summaries, review rules, sample files, and this README.
-
-Coordinate changes to `organizer.py` before editing the same file. For parallel Git work, each person can use a separate branch and open a pull request.
-
-## Push to GitHub
-
-From the parent project folder, add and commit this project:
+The project can be committed from the repository root:
 
 ```bash
 git add hospital_report_organizer
-git commit -m "Add hospital report organizer prototype"
+git commit -m "Convert organizer to Go localhost app"
 git push
-```
-
-If this is the first push and no GitHub remote is configured, create an empty repository on GitHub, then connect it:
-
-```bash
-git remote add origin https://github.com/YOUR-USERNAME/YOUR-REPOSITORY.git
-git push -u origin main
 ```
