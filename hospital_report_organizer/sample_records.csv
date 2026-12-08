@@ -1,0 +1,8 @@
+patient_code,test_name,date,result_value
+P001,Glucose,2026-11-01,90
+P001,Glucose,2026-11-02,130
+P001,Glucose,2026-11-02,130
+P002,Glucose,2026-11-03,
+P003,Glucose,not-a-date,100
+P004,Glucose,2026-11-04,not-a-number
+P005,Cholesterol,2026-11-05,200

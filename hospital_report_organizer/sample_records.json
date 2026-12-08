@@ -1,0 +1,9 @@
+[
+  {"patient_code": "P001", "test_name": "Glucose", "date": "2026-11-01", "result_value": 90},
+  {"patient_code": "P001", "test_name": "Glucose", "date": "2026-11-02", "result_value": 130},
+  {"patient_code": "P001", "test_name": "Glucose", "date": "2026-11-02", "result_value": 130},
+  {"patient_code": "P002", "test_name": "Glucose", "date": "2026-11-03", "result_value": null},
+  {"patient_code": "P003", "test_name": "Glucose", "date": "not-a-date", "result_value": 100},
+  {"patient_code": "P004", "test_name": "Glucose", "date": "2026-11-04", "result_value": "not-a-number"},
+  {"patient_code": "P005", "test_name": "Cholesterol", "date": "2026-11-05", "result_value": 200}
+]

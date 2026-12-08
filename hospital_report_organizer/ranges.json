@@ -1,0 +1,4 @@
+{
+  "Glucose": {"min": 70, "max": 130},
+  "Cholesterol": {"min": 100, "max": 200}
+}
