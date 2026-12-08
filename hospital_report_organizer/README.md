@@ -21,10 +21,10 @@ Or use the JSON sample:
 python organizer.py sample_records.json
 ```
 
-The program prints the organized hospital report in the terminal and writes the summary to `report.json`. You can provide different range, config, and output files:
+The program prints the organized hospital report in the terminal, writes `report.json`, and creates a formatted Word document at `report.docx`. You can provide different range, config, JSON, and Word output files:
 
 ```bash
-python organizer.py records.csv --ranges ranges.json --config config.json --output my_report.json
+python organizer.py records.csv --ranges ranges.json --config config.json --output my_report.json --docx my_report.docx
 ```
 
 ## Input format

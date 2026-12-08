@@ -3,9 +3,12 @@
 import argparse
 import csv
 import json
+import textwrap
+import zipfile
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 
 REQUIRED_FIELDS = ("patient_code", "test_name", "date", "result_value")
@@ -333,21 +336,45 @@ def organize(records, ranges, config=None):
     }
 
 
-def _format_table(headers, rows):
-    """Format tabular data with vertical column dividers and solid horizontal lines."""
-    str_rows = [[str(cell) for cell in row] for row in rows]
-    widths = [
-        max([len(header)] + [len(row[index]) for row in str_rows])
-        for index, header in enumerate(headers)
-    ]
+def _format_num(value):
+    """Format numeric values cleanly without unnecessary trailing .0."""
+    return f"{value:g}" if isinstance(value, (int, float)) else str(value)
 
-    def format_row(cells):
+
+def _format_table(headers, rows, max_widths=None, col_widths=None):
+    """Format tabular data with fixed column widths, wrapped cells, and clear header borders."""
+    max_widths = max_widths or {}
+    str_rows = [[str(cell) for cell in row] for row in rows]
+    if col_widths is not None:
+        widths = list(col_widths)
+    else:
+        widths = []
+        for index, header in enumerate(headers):
+            natural = max([len(header)] + [len(row[index]) for row in str_rows])
+            cap = max_widths.get(header)
+            widths.append(max(len(header), min(natural, cap)) if cap else natural)
+
+    def format_line(cells):
         return "| " + " | ".join(cell.ljust(widths[index]) for index, cell in enumerate(cells)) + " |"
 
-    header_line = format_row(headers)
-    body_lines = [format_row(row) for row in str_rows]
-    border = "-" * len(header_line)
-    return [border, header_line, border, *body_lines, border]
+    header_line = format_line(headers)
+    header_border = "=" * len(header_line)
+    row_border = "-" * len(header_line)
+    body_lines = []
+    for row in str_rows:
+        wrapped_cols = [
+            textwrap.wrap(row[index], width=widths[index], break_long_words=True, break_on_hyphens=False) or [""]
+            for index in range(len(headers))
+        ]
+        row_height = max(len(col) for col in wrapped_cols)
+        for line_idx in range(row_height):
+            cells = [
+                wrapped_cols[col_idx][line_idx] if line_idx < len(wrapped_cols[col_idx]) else ""
+                for col_idx in range(len(headers))
+            ]
+            body_lines.append(format_line(cells))
+
+    return [header_border, header_line, header_border, *body_lines, row_border]
 
 
 def _range_status(value, bounds, boundary_rule):
@@ -355,62 +382,84 @@ def _range_status(value, bounds, boundary_rule):
     within = is_within_range(value, bounds, boundary_rule)
     if within is None:
         return "No range supplied"
+    range_str = f"{_format_num(bounds['min'])}-{_format_num(bounds['max'])}"
     if within:
-        return f"Within range ({boundary_rule})"
-    return f"Outside range ({boundary_rule})"
+        return f"Within {boundary_rule} range ({range_str})"
+    return f"Outside {boundary_rule} range ({range_str})"
 
 
-def _format_record_issues(items, include_row=False):
-    """Format duplicate, manual review, or invalid record entries as a table."""
+def _build_issue_rows(items, include_row=False):
+    """Build standardized 5-column table rows for duplicate, review, or invalid records."""
+    headers = ["Patient ID", "Test Name", "Date", "Result", "Details"]
     if not items:
-        return ["None"]
-
-    headers = ["Patient", "Test", "Date", "Result", "Details"]
-    if include_row:
-        headers = ["Row", *headers]
+        return headers, [["-" for _ in headers]]
 
     rows = []
     for item in items:
         record = item.get("record") if isinstance(item.get("record"), dict) else {}
         details = "; ".join(item["errors"]) if "errors" in item else item.get("reason", "")
-        row = [
+        if include_row and item.get("row_number") is not None:
+            details = f"Row {item['row_number']}: {details}"
+        raw_val = record.get("result_value")
+        rows.append([
             str(record.get("patient_code") or "").strip() or "-",
             str(record.get("test_name") or "").strip() or "-",
             str(record.get("date") or "").strip() or "-",
-            "-" if record.get("result_value") in (None, "") else record.get("result_value"),
+            "-" if raw_val in (None, "") else _format_num(raw_val),
             details,
-        ]
-        if include_row:
-            row = [item.get("row_number", "-"), *row]
-        rows.append(row)
-
-    return _format_table(headers, rows)
+        ])
+    return headers, rows
 
 
-def _format_trend_flags(trend_flags):
-    """Format consecutive-date trend alerts as a table."""
+def _build_trend_rows(trend_flags):
+    """Build table headers and rows for consecutive-date trend alerts."""
+    headers = ["Patient ID", "Test Name", "Dates", "Values", "Change", "Rule"]
     if not trend_flags:
-        return ["None"]
+        return headers, [["-" for _ in headers]]
 
     rows = [
         [
             flag["patient_code"],
             flag["test_name"],
             f"{flag['previous_date']} -> {flag['current_date']}",
-            f"{flag['previous_value']} -> {flag['current_value']}",
+            f"{_format_num(flag['previous_value'])} -> {_format_num(flag['current_value'])}",
             "N/A (from 0)" if flag["change_percent"] is None else f"{flag['change_percent']:+.2f}%",
-            f">{flag['threshold_percent']}%",
+            f">{_format_num(flag['threshold_percent'])}%",
         ]
         for flag in trend_flags
     ]
-    return _format_table(["Patient", "Test", "Dates", "Values", "Change", "Rule"], rows)
+    return headers, rows
 
 
-def format_hospital_report(report, ranges, output_path):
-    """Render the complete organized report in a tabular hospital terminal layout."""
-    title = "HOSPITAL TEST RECORDS REPORT"
+def _compute_record_col_widths(headers, tables_rows, details_cap=34):
+    """Compute unified column widths across all 5-column record tables."""
+    all_rows = [row for rows in tables_rows for row in rows]
+    widths = []
+    for index, header in enumerate(headers):
+        natural = max([len(header)] + [len(str(row[index])) for row in all_rows])
+        if header == "Details":
+            widths.append(max(len(header), min(natural, details_cap)))
+        else:
+            widths.append(natural)
+    return widths
+
+
+def _build_report_sections(report, ranges, output_path, docx_path=None):
+    """Build ordered report sections shared by terminal and Word formatters."""
     active_config = report["config"]
     boundary_rule = active_config["boundary_rule"]
+
+    info_rows = [
+        ["Notice", report["notice"]],
+        ["JSON Output", str(output_path)],
+    ]
+    if docx_path:
+        info_rows.append(["Word Output", str(docx_path)])
+    info_rows.extend([
+        ["Boundary Rule", boundary_rule],
+        ["Trend Threshold", f">{_format_num(active_config['trend_change_percent'])}% consecutive change"],
+    ])
+
     overview_rows = [
         ["Valid unique records", report["valid_record_count"]],
         ["Invalid records", len(report["invalid_records"])],
@@ -420,34 +469,23 @@ def format_hospital_report(report, ranges, output_path):
         ["Items for manual review", len(report["manual_review"])],
     ]
 
-    lines = [
-        "=" * 78,
-        title,
-        "=" * 78,
-        f"Notice : {report['notice']}",
-        f"Output : {output_path}",
-        f"Config : boundary_rule={boundary_rule} | trend_change_percent>{active_config['trend_change_percent']}%",
-        "",
-        "OVERVIEW",
-        *_format_table(["Metric", "Count"], overview_rows),
-        "",
-        "PATIENT TEST SUMMARIES",
-    ]
-
+    summary_headers = ["Patient ID", "Group", "Sex", "Test Name", "Range", "Count", "Min", "Max", "Avg"]
+    record_headers = ["Patient ID", "Test Name", "Date", "Result", "Details"]
     if not report["groups"]:
-        lines.extend(["None", "", "PATIENT TEST RECORDS", "None", ""])
+        summary_rows = [["-" for _ in summary_headers]]
+        valid_rows = [["-" for _ in record_headers]]
     else:
         summary_rows = []
-        detail_rows = []
+        valid_rows = []
         for group in report["groups"]:
             first_rec = group["records"][0]
             age_label = first_rec.get("age_group") or (
-                f"{first_rec['age']:g}" if first_rec.get("age") is not None else "-"
+                _format_num(first_rec["age"]) if first_rec.get("age") is not None else "-"
             )
             sex_label = first_rec.get("sex") or "-"
             bounds = resolve_range(ranges, first_rec)
             range_text = (
-                f"{bounds['min']} to {bounds['max']} ({bounds['matched_by']})"
+                f"{_format_num(bounds['min'])}-{_format_num(bounds['max'])}"
                 if bounds
                 else "Not supplied"
             )
@@ -458,47 +496,208 @@ def format_hospital_report(report, ranges, output_path):
                 group["test_name"],
                 range_text,
                 group["count"],
-                group["minimum"],
-                group["maximum"],
-                group["average"],
+                _format_num(group["minimum"]),
+                _format_num(group["maximum"]),
+                _format_num(group["average"]),
             ])
             for item in group["records"]:
-                detail_rows.append([
+                valid_rows.append([
                     group["patient_code"],
                     group["test_name"],
                     item["date"],
-                    item["result_value"],
+                    _format_num(item["result_value"]),
                     _range_status(item["result_value"], resolve_range(ranges, item), boundary_rule),
                 ])
 
-        lines.extend([
-            *_format_table(
-                ["Patient", "Age/Group", "Sex", "Test", "Reference Range", "Count", "Min", "Max", "Avg"],
-                summary_rows,
-            ),
-            "",
-            "PATIENT TEST RECORDS",
-            *_format_table(["Patient", "Test", "Date", "Result", "Range Status"], detail_rows),
-            "",
-        ])
+    trend_headers, trend_rows = _build_trend_rows(report["trend_flags"])
+    _, review_rows = _build_issue_rows(report["manual_review"])
+    _, conflict_rows = _build_issue_rows(report["conflicting_duplicates"])
+    _, exact_rows = _build_issue_rows(report["exact_duplicates"])
+    _, invalid_rows = _build_issue_rows(report["invalid_records"], include_row=True)
 
-    lines.extend([
-        "TREND FLAGS",
-        *_format_trend_flags(report["trend_flags"]),
-        "",
-        "MANUAL REVIEW QUEUE",
-        *_format_record_issues(report["manual_review"]),
-        "",
-        "CONFLICTING DUPLICATES (VALUES DIFFER - REVIEW REQUIRED)",
-        *_format_record_issues(report["conflicting_duplicates"]),
-        "",
-        "EXACT DUPLICATES (VALUES MATCH - DEDUPLICATED)",
-        *_format_record_issues(report["exact_duplicates"]),
-        "",
-        "INVALID RECORDS",
-        *_format_record_issues(report["invalid_records"], include_row=True),
-    ])
+    shared_widths = _compute_record_col_widths(
+        record_headers,
+        [valid_rows, review_rows, conflict_rows, exact_rows, invalid_rows],
+    )
+
+    return [
+        {"heading": None, "headers": ["Setting", "Value"], "rows": info_rows, "max_widths": {"Value": 60}},
+        {"heading": "OVERVIEW", "headers": ["Metric", "Count"], "rows": overview_rows},
+        {"heading": "PATIENT TEST SUMMARIES", "headers": summary_headers, "rows": summary_rows},
+        {"heading": "VALID RECORDS", "headers": record_headers, "rows": valid_rows, "col_widths": shared_widths},
+        {"heading": "TREND FLAGS", "headers": trend_headers, "rows": trend_rows},
+        {"heading": "MANUAL REVIEW QUEUE", "headers": record_headers, "rows": review_rows, "col_widths": shared_widths},
+        {
+            "heading": "CONFLICTING DUPLICATES (VALUES DIFFER - REVIEW REQUIRED)",
+            "headers": record_headers,
+            "rows": conflict_rows,
+            "col_widths": shared_widths,
+        },
+        {
+            "heading": "EXACT DUPLICATES (VALUES MATCH - DEDUPLICATED)",
+            "headers": record_headers,
+            "rows": exact_rows,
+            "col_widths": shared_widths,
+        },
+        {"heading": "INVALID RECORDS", "headers": record_headers, "rows": invalid_rows, "col_widths": shared_widths},
+    ]
+
+
+def format_hospital_report(report, ranges, output_path, docx_path=None):
+    """Render the complete organized report in a uniformly aligned hospital terminal layout."""
+    title = "HOSPITAL TEST RECORDS REPORT"
+    lines = ["=" * 78, title, "=" * 78, ""]
+    for section in _build_report_sections(report, ranges, output_path, docx_path):
+        if section["heading"]:
+            lines.extend(["", section["heading"]])
+        lines.extend(
+            _format_table(
+                section["headers"],
+                section["rows"],
+                max_widths=section.get("max_widths"),
+                col_widths=section.get("col_widths"),
+            )
+        )
     return "\n".join(lines)
+
+
+def _xml_safe(text):
+    """Escape text and strip XML-disallowed control characters."""
+    cleaned = "".join(
+        ch for ch in str(text) if ch in ("\t", "\n", "\r") or ord(ch) >= 0x20
+    )
+    return escape(cleaned)
+
+
+def _word_paragraph(text, bold=False, size_half_pt=20, color="111827", space_before=0, space_after=80):
+    """Build a WordprocessingML paragraph element."""
+    bold_xml = "<w:b/>" if bold else ""
+    return (
+        f"<w:p><w:pPr><w:spacing w:before=\"{space_before}\" w:after=\"{space_after}\"/></w:pPr>"
+        f"<w:r><w:rPr>{bold_xml}<w:color w:val=\"{color}\"/><w:sz w:val=\"{size_half_pt}\"/></w:rPr>"
+        f"<w:t xml:space=\"preserve\">{_xml_safe(text)}</w:t></w:r></w:p>"
+    )
+
+
+def _word_table(headers, rows, total_width_dxa=14400):
+    """Build a styled WordprocessingML table with header shading and cell borders."""
+    str_rows = [[str(cell) for cell in row] for row in rows]
+    col_weights = [
+        max([len(header)] + [min(len(row[index]), 45) for row in str_rows]) + 2
+        for index, header in enumerate(headers)
+    ]
+    total_weight = sum(col_weights)
+    col_widths = [max(700, int(total_width_dxa * weight / total_weight)) for weight in col_weights]
+    col_widths[-1] += total_width_dxa - sum(col_widths)
+
+    grid_xml = "".join(f"<w:gridCol w:w=\"{width}\"/>" for width in col_widths)
+    borders_xml = (
+        "<w:tblBorders>"
+        "<w:top w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"CBD5E1\"/>"
+        "<w:left w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"CBD5E1\"/>"
+        "<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"CBD5E1\"/>"
+        "<w:right w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"CBD5E1\"/>"
+        "<w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"E2E8F0\"/>"
+        "<w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"E2E8F0\"/>"
+        "</w:tblBorders>"
+    )
+    margins_xml = (
+        "<w:tblCellMar>"
+        "<w:top w:w=\"70\" w:type=\"dxa\"/><w:left w:w=\"100\" w:type=\"dxa\"/>"
+        "<w:bottom w:w=\"70\" w:type=\"dxa\"/><w:right w:w=\"100\" w:type=\"dxa\"/>"
+        "</w:tblCellMar>"
+    )
+    tbl_pr = (
+        f"<w:tblPr><w:tblW w:w=\"{total_width_dxa}\" w:type=\"dxa\"/>"
+        f"<w:tblLayout w:type=\"fixed\"/>{borders_xml}{margins_xml}</w:tblPr>"
+    )
+
+    def build_row(cells, is_header=False, shade=None):
+        tr_pr = "<w:trPr><w:cantSplit/>" + ("<w:tblHeader/>" if is_header else "") + "</w:trPr>"
+        fill_xml = f"<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{shade}\"/>" if shade else ""
+        color = "FFFFFF" if is_header else "111827"
+        cells_xml = []
+        for index, cell in enumerate(cells):
+            tc_pr = f"<w:tcPr><w:tcW w:w=\"{col_widths[index]}\" w:type=\"dxa\"/>{fill_xml}</w:tcPr>"
+            para = _word_paragraph(cell, bold=is_header, size_half_pt=18, color=color, space_after=0)
+            cells_xml.append(f"<w:tc>{tc_pr}{para}</w:tc>")
+        return f"<w:tr>{tr_pr}{''.join(cells_xml)}</w:tr>"
+
+    rows_xml = [build_row(headers, is_header=True, shade="1F4E79")]
+    for idx, row in enumerate(str_rows):
+        rows_xml.append(build_row(row, shade="F8FAFC" if idx % 2 == 1 else None))
+
+    return f"<w:tbl>{tbl_pr}<w:tblGrid>{grid_xml}</w:tblGrid>{''.join(rows_xml)}</w:tbl>"
+
+
+def write_word_report(report, ranges, output_path, docx_path):
+    """Write the complete organized hospital report to a formatted .docx Word document."""
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '<Override PartName="/word/styles.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+        "</Types>"
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/>'
+        "</Relationships>"
+    )
+    doc_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" '
+        'Target="styles.xml"/>'
+        "</Relationships>"
+    )
+    styles_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:style w:type="paragraph" w:default="1" w:styleId="Normal">'
+        '<w:name w:val="Normal"/>'
+        '<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="20"/></w:rPr>'
+        "</w:style></w:styles>"
+    )
+
+    body_parts = [
+        _word_paragraph("HOSPITAL TEST RECORDS REPORT", bold=True, size_half_pt=32, color="1F4E79", space_after=120),
+    ]
+    for section in _build_report_sections(report, ranges, output_path, docx_path):
+        if section["heading"]:
+            body_parts.append(
+                _word_paragraph(section["heading"], bold=True, size_half_pt=22, color="1F4E79", space_before=180, space_after=60)
+            )
+        body_parts.append(_word_table(section["headers"], section["rows"]))
+
+    sect_pr = (
+        '<w:sectPr>'
+        '<w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/>'
+        '<w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720" w:header="360" w:footer="360" w:gutter="0"/>'
+        '</w:sectPr>'
+    )
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{''.join(body_parts)}{sect_pr}</w:body></w:document>"
+    )
+
+    target = Path(docx_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as docx_zip:
+        docx_zip.writestr("[Content_Types].xml", content_types)
+        docx_zip.writestr("_rels/.rels", root_rels)
+        docx_zip.writestr("word/_rels/document.xml.rels", doc_rels)
+        docx_zip.writestr("word/styles.xml", styles_xml)
+        docx_zip.writestr("word/document.xml", document_xml)
 
 
 def main():
@@ -516,8 +715,11 @@ def main():
     )
     parser.add_argument("--ranges", default=default_ranges, help="JSON file containing test ranges")
     parser.add_argument("--config", default=default_config, help="JSON file containing boundary and trend rules")
-    parser.add_argument("--output", default="report.json", help="Where to save the report")
+    parser.add_argument("--output", default="report.json", help="Where to save the JSON report")
+    parser.add_argument("--docx", default=None, help="Where to save the Word (.docx) report")
     args = parser.parse_args()
+
+    docx_path = args.docx or str(Path(args.output).with_suffix(".docx"))
 
     try:
         records = read_records(args.input)
@@ -527,7 +729,8 @@ def main():
         report = organize(records, ranges, config)
         with open(args.output, "w", encoding="utf-8") as file:
             json.dump(report, file, indent=2)
-        print(format_hospital_report(report, ranges, args.output))
+        write_word_report(report, ranges, args.output, docx_path)
+        print(format_hospital_report(report, ranges, args.output, docx_path))
     except (OSError, json.JSONDecodeError, ValueError) as error:
         parser.error(str(error))
 
