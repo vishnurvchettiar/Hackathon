@@ -1,0 +1,19 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run Hospital Report Organizer",
+			"type": "shell",
+			"command": "go",
+			"args": [
+				"-C",
+				"hospital_report_organizer",
+				"run",
+				"."
+			],
+			"isBackground": true,
+			"problemMatcher": [],
+			"group": "build"
+		}
+	]
+}

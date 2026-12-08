@@ -1,37 +1,45 @@
-# Hospital Report Organizer (Go)
+# CarePoint Hospital Test Records
 
-A small Go web app for organizing hospital test records. It checks records, groups them by patient and test, calculates basic statistics, and flags records that need manual review. It does not make diagnoses.
+A beginner-friendly app with a local browser dashboard. Add or delete test records, import CSV/JSON, validate fields, group results, calculate basic statistics, and flag records for manual review. It does not make diagnoses.
 
-## What it can do
+## Run without installing Go
 
-- Upload a `.csv` or `.json` file in a browser.
-- Check patient code, test name, date, and result value.
-- Separate records with missing fields, bad dates, or non-numeric results.
-- Detect duplicates by patient code + test name + date. Keep the first copy in summaries and flag later copies for review.
-- Group results and show count, minimum, maximum, and average.
-- Flag results outside the supplied test ranges. A value equal to either boundary is inside the range.
+This repository builds ready-to-run binaries for Windows, macOS, and Linux (Intel/AMD and ARM64). After a push, open the repository's **Actions** tab, select the latest successful **Build portable app** run, and download the artifact matching your operating system and processor. Extract it and run the executable. No Go installation is needed.
 
-## Run on your computer
+The app opens your browser automatically. If that does not happen, use the local URL printed in the app's terminal window. Keep that window open while using the app; close it or press `Ctrl+C` to stop the server. If your friend cannot access the Actions tab, download the matching artifact and send them the extracted executable.
 
-1. Install Go 1.21 or newer from [go.dev/dl](https://go.dev/dl/).
-2. Open a terminal in this folder.
-3. Start the app:
+## Run from source
 
-   ```bash
-   go run .
-   ```
+Install Go 1.21 or newer, open a terminal in this folder, and run:
 
-4. Open [http://localhost:8080](http://localhost:8080) in your browser.
-5. Choose a sample or your own CSV/JSON file, edit the range JSON if needed, then click **Analyze records**.
-6. Stop the app with `Ctrl+C` in the terminal.
+```bash
+go run .
+```
 
-The server listens only on your own computer (`127.0.0.1`), so other computers cannot access it over the network. Uploaded files are processed in memory and are not saved by the app.
+From the repository root in VS Code, run the app directly in the integrated terminal with:
 
-## Input examples
+```bash
+go -C hospital_report_organizer run .
+```
 
-The CSV column names must be `patient_code`, `test_name`, `date`, and `result_value`. The date format is `YYYY-MM-DD`. See `sample_records.csv` and `sample_records.json`.
+The workspace also has a **Run Hospital Report Organizer** task (`Ctrl+Shift+B`). Stop the server with `Ctrl+C` in the terminal.
 
-Range JSON uses the test name as the key:
+## Use the dashboard
+
+- **Add a test record:** enter patient code, test name, date, and numeric result, then save.
+- **Edit a test record:** use its Edit button, change the fields, then update.
+- **Delete a record:** use its Delete button in the saved records table.
+- **Import records:** upload a `.csv` or `.json` file. Valid records are added to the saved list; invalid rows are shown with reasons and are not saved.
+- **Review records:** supplied ranges flag results below the minimum or above the maximum. Values exactly on a boundary are within range. Duplicate patient + test + date entries are flagged for review.
+- **View groups:** records are grouped by patient code and test name with count, minimum, maximum, and average.
+
+Records are saved in your operating system's user configuration folder, so the app does not need write access to its installation folder and can be launched from any working directory. To use another folder, set `CAREPOINT_DATA_DIR` before starting the app. The app listens only on `127.0.0.1` and chooses an available local port.
+
+## Input file format
+
+The CSV column names must be `patient_code`, `test_name`, `date`, and `result_value`. Use `YYYY-MM-DD` for dates. JSON input must be a list of objects with those same field names. See `sample_records.csv` and `sample_records.json`.
+
+Edit the range JSON on the page before importing. Example:
 
 ```json
 {
@@ -40,22 +48,12 @@ Range JSON uses the test name as the key:
 }
 ```
 
-Tests without a supplied range are still grouped and summarized, but no range review is done for them. Review ranges are user supplied; the app does not interpret results as a diagnosis.
+Ranges are user supplied. A review flag is only a request for manual review; it is not a diagnosis or treatment recommendation.
 
 ## How three people can divide the work
 
 1. **Input and validation:** `parseRecords` and `validate` in `main.go`.
 2. **Grouping and duplicates:** `organize` in `main.go`.
-3. **Web page and documentation:** the HTML template near the top of `main.go`, plus this README and sample files.
+3. **Dashboard and documentation:** the page template in `main.go`, plus the sample files and this README.
 
-Because this beginner version keeps the app in one Go file, coordinate edits to `main.go` or split the sections into separate files if you are working in parallel.
-
-## GitHub
-
-The project can be committed from the repository root:
-
-```bash
-git add hospital_report_organizer
-git commit -m "Convert organizer to Go localhost app"
-git push
-```
+This is a small learning prototype, so the app is kept in one Go file. Coordinate edits to `main.go` when working together.
