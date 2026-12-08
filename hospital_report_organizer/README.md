@@ -21,23 +21,28 @@ Or use the JSON sample:
 python organizer.py sample_records.json
 ```
 
-The program writes the summary to `report.json`. You can provide different range and output files:
+The program prints the organized hospital report in the terminal and writes the summary to `report.json`. You can provide different range, config, and output files:
 
 ```bash
-python organizer.py records.csv --ranges ranges.json --output my_report.json
+python organizer.py records.csv --ranges ranges.json --config config.json --output my_report.json
 ```
 
 ## Input format
 
-Each record must have `patient_code`, `test_name`, `date` in `YYYY-MM-DD` format, and `result_value` as a number. The CSV sample shows the required column names. JSON input must be a list of objects with those same names.
+Each record must have `patient_code`, `test_name`, `date` in `YYYY-MM-DD` format, and `result_value` as a number. Records may also include optional demographic fields: `age_group` (e.g., `pediatric`, `adult`, `senior`), `age` (non-negative number), and `sex` (`M`/`F` or `Male`/`Female`). The CSV sample shows the column names. JSON input must be a list of objects with those same names.
 
-## Ranges and review rules
+## Ranges, boundary rules, and trend checks
 
-Edit `ranges.json` to supply a minimum and maximum for each test. A result equal to either boundary is considered within range. A value below the minimum or above the maximum is listed for manual review. Tests without a supplied range are grouped and summarized, but are not range-checked.
+- **Reference ranges (`ranges.json`)**: Supply either a flat `{"min": ..., "max": ...}` per test or demographic `rules` (by `age_group`, `age_min`/`age_max`, and/or `sex`) with a `default` fallback. The most specific matching rule is selected for each record. Tests without a supplied range are grouped and summarized, but are not range-checked.
+- **Boundary rule (`config.json`)**: Set `"boundary_rule"` to `"inclusive"` (`min <= value <= max`) or `"exclusive"` (`min < value < max`). Values outside the configured boundary rule are listed in `manual_review`.
+- **Trend check (`config.json`)**: Set `"trend_change_percent"` (e.g., `20.0`). For each patient and test, consecutive dates are compared chronologically; changes greater than `trend_change_percent`% are recorded in `trend_flags` and `manual_review`.
 
 ## Invalid records and duplicates
 
-Missing fields, malformed dates, and non-numeric or non-finite results are listed in `invalid_records` with a reason. A duplicate is a repeated patient code, test name, and date. The first copy is kept in the summary; later copies are listed in both `duplicates` and `manual_review`.
+Missing fields, malformed dates, non-numeric/non-finite results, and invalid ages are listed in `invalid_records` with a reason. A duplicate is a repeated patient code, test name, and date; the first copy is kept in the summary, and later copies are handled separately:
+
+- **Exact duplicates** (matching `result_value`): logged in `exact_duplicates` and deduplicated from statistics without triggering manual review.
+- **Conflicting duplicates** (differing `result_value`): logged in both `conflicting_duplicates` and `manual_review`.
 
 ## Suggested three-person split
 

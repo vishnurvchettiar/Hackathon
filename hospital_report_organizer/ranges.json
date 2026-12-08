@@ -1,4 +1,19 @@
 {
-  "Glucose": {"min": 70, "max": 130},
-  "Cholesterol": {"min": 100, "max": 200}
+  "Glucose": {
+    "default": {"min": 70, "max": 130},
+    "rules": [
+      {"age_group": "pediatric", "min": 65, "max": 115},
+      {"age_group": "adult", "sex": "F", "min": 70, "max": 125},
+      {"age_group": "adult", "sex": "M", "min": 70, "max": 130},
+      {"age_group": "senior", "min": 75, "max": 140}
+    ]
+  },
+  "Cholesterol": {
+    "default": {"min": 100, "max": 200},
+    "rules": [
+      {"age_group": "pediatric", "min": 90, "max": 170},
+      {"sex": "F", "min": 100, "max": 195},
+      {"sex": "M", "min": 100, "max": 200}
+    ]
+  }
 }
