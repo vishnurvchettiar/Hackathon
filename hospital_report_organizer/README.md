@@ -1,45 +1,52 @@
 # CarePoint Hospital Test Records
 
-A beginner-friendly app with a local browser dashboard. Add or delete test records, import CSV/JSON, validate fields, group results, calculate basic statistics, and flag records for manual review. It does not make diagnoses.
+A local hospital-style records dashboard and a command-line report organizer. The Go dashboard supports adding, editing, deleting, importing, and reviewing records. The Python command-line tool adds demographic ranges, configurable boundary rules, trend flags, and detailed report output. Both tools organize records and request manual review; they do not make diagnoses.
 
-## Run without installing Go
+## Run the dashboard from a terminal
 
-This repository builds ready-to-run binaries for Windows, macOS, and Linux (Intel/AMD and ARM64). After a push, open the repository's **Actions** tab, select the latest successful **Build portable app** run, and download the artifact matching your operating system and processor. Extract it and run the executable. No Go installation is needed.
-
-The app opens your browser automatically. If that does not happen, use the local URL printed in the app's terminal window. Keep that window open while using the app; close it or press `Ctrl+C` to stop the server. If your friend cannot access the Actions tab, download the matching artifact and send them the extracted executable.
-
-## Run from source
-
-Install Go 1.21 or newer, open a terminal in this folder, and run:
+Install Go 1.21 or newer, then open a terminal in this folder and run:
 
 ```bash
 go run .
 ```
 
-From the repository root in VS Code, run the app directly in the integrated terminal with:
+Or from the repository root:
 
 ```bash
 go -C hospital_report_organizer run .
 ```
 
-The workspace also has a **Run Hospital Report Organizer** task (`Ctrl+Shift+B`). Stop the server with `Ctrl+C` in the terminal.
+The app opens the dashboard in your browser and prints its local URL in the terminal. Keep the terminal open while using the app. Press `Ctrl+C` to stop it. In VS Code, the **Run Hospital Report Organizer** task is available with `Ctrl+Shift+B`.
 
-## Use the dashboard
+The dashboard lets you add, edit, and delete test records, import CSV/JSON files, review invalid rows and duplicates, and see patient/test groups with count, minimum, maximum, and average. Saved records are stored in your operating system's user configuration folder. Set `CAREPOINT_DATA_DIR` to choose a different folder. The dashboard listens on `127.0.0.1`, so each person who wants to use it should run the app on their own computer.
 
-- **Add a test record:** enter patient code, test name, date, and numeric result, then save.
-- **Edit a test record:** use its Edit button, change the fields, then update.
-- **Delete a record:** use its Delete button in the saved records table.
-- **Import records:** upload a `.csv` or `.json` file. Valid records are added to the saved list; invalid rows are shown with reasons and are not saved.
-- **Review records:** supplied ranges flag results below the minimum or above the maximum. Values exactly on a boundary are within range. Duplicate patient + test + date entries are flagged for review.
-- **View groups:** records are grouped by patient code and test name with count, minimum, maximum, and average.
+## Run without installing Go
 
-Records are saved in your operating system's user configuration folder, so the app does not need write access to its installation folder and can be launched from any working directory. To use another folder, set `CAREPOINT_DATA_DIR` before starting the app. The app listens only on `127.0.0.1` and chooses an available local port.
+GitHub Actions builds ready-to-run dashboard binaries for Windows, macOS, and Linux (Intel/AMD and ARM64) after relevant pushes. From the repository's **Actions** tab, download the artifact matching your system, extract it, and run the executable. It will open a dashboard on that computer. No Go installation is needed to run a downloaded build.
 
-## Input file format
+## Run the Python report organizer
 
-The CSV column names must be `patient_code`, `test_name`, `date`, and `result_value`. Use `YYYY-MM-DD` for dates. JSON input must be a list of objects with those same field names. See `sample_records.csv` and `sample_records.json`.
+Python 3.8 or newer is required. No extra packages are needed. From this folder, run:
 
-Edit the range JSON on the page before importing. Example:
+```bash
+python organizer.py sample_records.csv
+```
+
+Or use JSON and configure input ranges/output:
+
+```bash
+python organizer.py sample_records.json --ranges ranges.json --config config.json --output my_report.json
+```
+
+The CLI prints a tabular report and writes JSON output (default: `report.json`).
+
+## Input and validation
+
+Required record fields are `patient_code`, `test_name`, `date` (`YYYY-MM-DD`), and numeric `result_value`. The Python CLI also accepts optional `age_group` (`pediatric`, `adult`, `senior`), `age`, and `sex`. See the sample CSV and JSON files. Missing fields, malformed dates, non-numeric or non-finite results, and invalid ages are separated into invalid records.
+
+## Ranges and review options
+
+The Go dashboard accepts simple user-supplied ranges, for example:
 
 ```json
 {
@@ -48,12 +55,14 @@ Edit the range JSON on the page before importing. Example:
 }
 ```
 
-Ranges are user supplied. A review flag is only a request for manual review; it is not a diagnosis or treatment recommendation.
+The dashboard treats values on the minimum or maximum boundary as in range. The Python CLI supports flat ranges or demographic rules in `ranges.json`. Its `config.json` selects inclusive or exclusive boundaries and an optional percentage threshold for flagging changes between consecutive results. Duplicate records with the same patient, test, and date are separated: exact duplicates are counted separately and excluded from statistics; conflicting duplicates are listed for manual review.
 
-## How three people can divide the work
+All ranges and review settings are supplied by the user. A flag is a request for manual review, not a diagnosis or treatment recommendation.
 
-1. **Input and validation:** `parseRecords` and `validate` in `main.go`.
-2. **Grouping and duplicates:** `organize` in `main.go`.
-3. **Dashboard and documentation:** the page template in `main.go`, plus the sample files and this README.
+## Suggested group split
 
-This is a small learning prototype, so the app is kept in one Go file. Coordinate edits to `main.go` when working together.
+1. **Input and validation:** Go `parseRecords` / `validate` and Python `read_records` / `validate_records`.
+2. **Grouping and duplicates:** Go `organize` and the Python grouping/duplicate logic.
+3. **Dashboard and reports:** Go HTML dashboard, Python tabular output, sample files, and README.
+
+Coordinate changes to shared files when working in parallel.
