@@ -26,9 +26,9 @@ type Record struct {
 type RawRecord map[string]any
 
 type InvalidRecord struct {
-	Row    int      `json:"row_number"`
+	Row    int       `json:"row_number"`
 	Record RawRecord `json:"record"`
-	Errors []string `json:"errors"`
+	Errors []string  `json:"errors"`
 }
 
 type ReviewItem struct {
@@ -234,16 +234,28 @@ func validate(records []RawRecord) ([]Record, []InvalidRecord) {
 		dateText, hasDate := recordValue(raw, "date")
 		valueText, hasValue := recordValue(raw, "result_value")
 		errors := []string{}
-		if !hasPatient || patient == "" { errors = append(errors, "Missing patient_code") }
-		if !hasTest || test == "" { errors = append(errors, "Missing test_name") }
-		if !hasDate || dateText == "" { errors = append(errors, "Missing date") }
-		if !hasValue || valueText == "" { errors = append(errors, "Missing result_value") }
+		if !hasPatient || patient == "" {
+			errors = append(errors, "Missing patient_code")
+		}
+		if !hasTest || test == "" {
+			errors = append(errors, "Missing test_name")
+		}
+		if !hasDate || dateText == "" {
+			errors = append(errors, "Missing date")
+		}
+		if !hasValue || valueText == "" {
+			errors = append(errors, "Missing result_value")
+		}
 		if dateText != "" {
 			parsed, err := time.Parse("2006-01-02", dateText)
-			if err != nil || parsed.Format("2006-01-02") != dateText { errors = append(errors, "Date must use YYYY-MM-DD format") }
+			if err != nil || parsed.Format("2006-01-02") != dateText {
+				errors = append(errors, "Date must use YYYY-MM-DD format")
+			}
 		}
 		value, err := strconv.ParseFloat(valueText, 64)
-		if valueText != "" && (err != nil || math.IsNaN(value) || math.IsInf(value, 0)) { errors = append(errors, "Result must be a finite number") }
+		if valueText != "" && (err != nil || math.IsNaN(value) || math.IsInf(value, 0)) {
+			errors = append(errors, "Result must be a finite number")
+		}
 		if len(errors) > 0 {
 			invalid = append(invalid, InvalidRecord{Row: i + 1, Record: raw, Errors: errors})
 			continue
@@ -279,8 +291,12 @@ func organize(rawRecords []RawRecord, ranges map[string]struct{ Min, Max float64
 	for _, records := range groups {
 		minimum, maximum, total := records[0].ResultValue, records[0].ResultValue, 0.0
 		for _, record := range records {
-			if record.ResultValue < minimum { minimum = record.ResultValue }
-			if record.ResultValue > maximum { maximum = record.ResultValue }
+			if record.ResultValue < minimum {
+				minimum = record.ResultValue
+			}
+			if record.ResultValue > maximum {
+				maximum = record.ResultValue
+			}
 			total += record.ResultValue
 		}
 		resultGroups = append(resultGroups, Group{PatientCode: records[0].PatientCode, TestName: records[0].TestName, Count: len(records), Minimum: minimum, Maximum: maximum, Average: math.Round(total/float64(len(records))*100) / 100, Records: records})
